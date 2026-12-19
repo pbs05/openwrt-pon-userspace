@@ -43,6 +43,24 @@ function validateSerialNumber(sectionId, value) {
 	return _('Use 16 hexadecimal digits or VEND followed by 8 hexadecimal digits.');
 }
 
+function validateMacAddress(sectionId, value) {
+	var first;
+
+	if (value == null || value === '')
+		return true;
+
+	if (!/^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(value))
+		return _('Use six colon-separated hexadecimal bytes, e.g. 00:11:22:33:44:55.');
+
+	first = parseInt(value.slice(0, 2), 16);
+	if (first & 1)
+		return _('The PON MAC address must be a unicast address.');
+	if (/^00:00:00:00:00:00$/i.test(value))
+		return _('The PON MAC address must not be all zeros.');
+
+	return true;
+}
+
 function validateChipsetId(sectionId, value) {
 	if (value == null || value === '' || /^[0-9a-fA-F]{16}$/.test(value))
 		return true;
@@ -85,13 +103,56 @@ function parseStorageList(output) {
 	});
 }
 
+function spacedWire(hex) {
+	return (String(hex || '').match(/../g) || []).join(' ');
+}
+
+function applyActualValue(o, field, note) {
+	if (!field) {
+		o.description = _('The running OAM agent does not report the current value.');
+		return;
+	}
+
+	if (field.text)
+		o.placeholder = _('Currently: %s').format(field.text);
+
+	o.description = field.sent ?
+		_('Actually sent: %s').format(spacedWire(field.wire)) :
+		_('Not sent with the current OAM profile or CTC version.');
+
+	if (note)
+		o.description += ' ' + note;
+}
+
 return view.extend({
 	load: function() {
-		return fs.exec('/usr/libexec/airoha-pon-data', [ 'list' ]).then(function(result) {
-			if (result.code != 0)
-				throw new Error(result.stderr || result.stdout || _('Unable to list storage.'));
+		return Promise.all([
+			fs.exec('/usr/libexec/airoha-pon-data', [ 'list' ]).then(function(result) {
+				if (result.code != 0)
+					throw new Error(result.stderr || result.stdout || _('Unable to list storage.'));
 
-			return parseStorageList(result.stdout);
+				return parseStorageList(result.stdout);
+			}),
+			uci.load('pon').then(function() {
+				var sections = uci.sections('pon', 'oam');
+
+				if (!sections.length || !sections[0].line)
+					return null;
+				return L.resolveDefault(fs.exec_direct('/usr/bin/pondctl',
+					[ 'status', '--line', sections[0].line ]), null);
+			}).catch(function() {
+				return null;
+			}).then(function(output) {
+				if (!output)
+					return null;
+				try {
+					return JSON.parse(output);
+				} catch (error) {
+					return null;
+				}
+			})
+		]).then(function(results) {
+			return { storages: results[0], oam: results[1] };
 		});
 	},
 
@@ -118,8 +179,12 @@ return view.extend({
 		});
 	},
 
-	render: function(storages) {
-		var m, s, o, selector;
+	render: function(data) {
+		var m, s, o, selector, storages, oam, identity;
+
+		storages = data.storages;
+		oam = data.oam;
+		identity = oam ? oam.onu_identity : null;
 
 		m = new form.Map('pon', _('PON'),
 			_('Project source:') +
@@ -141,6 +206,16 @@ return view.extend({
 		o.value('xgspon', _('XGS-PON'));
 		o.value('epon-10g-1g', _('10G-EPON 10G/1G'));
 		o.value('epon-10g-10g', _('10G-EPON 10G/10G'));
+
+		o = s.option(form.Value, 'macaddr', _('PON MAC address'));
+		o.placeholder = oam && oam.source_mac ? _('Currently: %s').format(oam.source_mac) : '';
+		o.rmempty = true;
+		o.validate = validateMacAddress;
+		o.description = _('Overrides the PON interface MAC used for EPON registration and the CTC ONU SN. Takes effect after a PON restart. Clearing it restores the factory MAC only after a reboot.');
+
+		o = s.option(form.Flag, 'reopen_on_boot', _('Re-open line on boot if flapping'));
+		o.default = '1';
+		o.rmempty = false;
 
 		o = s.option(form.Value, 'serial_number', _('Serial number (SN)'));
 		o.placeholder = _('Board serial number');
@@ -184,6 +259,13 @@ return view.extend({
 		o.rmempty = true;
 		o.validate = asciiLength(1, 12);
 
+		o = s.taboption('authentication', form.ListValue, 'loid_padding', _('LOID padding'));
+		o.value('trailing', _('After the LOID (left aligned)'));
+		o.value('leading', _('Before the LOID (right aligned)'));
+		o.default = 'trailing';
+		o.rmempty = false;
+		o.description = _('Which side of the 24-byte LOID field carries the 0x00 fill.');
+
 		o = s.taboption('identity', form.Value, 'vendor_id', _('Vendor ID'));
 		o.rmempty = true;
 		o.validate = asciiLength(4, 4);
@@ -206,11 +288,18 @@ return view.extend({
 		o.validate = asciiLength(1, 4);
 
 		o = s.taboption('compatibility', form.ListValue, 'omcc_version', _('OMCC version'));
-		o.value('0xb0', '0xb0');
 		o.value('0x86', '0x86');
+		o.value('0xa0', '0xa0');
+		o.value('0xa1', '0xa1');
+		o.value('0xa2', '0xa2');
+		o.value('0xa3', '0xa3');
+		o.value('0xb0', '0xb0');
+		o.value('0xb1', '0xb1');
+		o.value('0xb2', '0xb2');
+		o.value('0xb3', '0xb3');
 		o.default = '0xb0';
 		o.rmempty = false;
-		o.description = _('If the ONU cannot register with a Huawei OLT, try OMCC version 0x86.');
+		o.description = _('If the ONU cannot register with a Huawei OLT, try OMCC version 0x86 or 0xa2.');
 
 		o = s.taboption('compatibility', form.Flag, 'alcl_hgu', _('ALCL HGU port layout'));
 		o.default = '0';
@@ -257,37 +346,54 @@ return view.extend({
 		o.depends('operator', 'ctc');
 		o.validate = asciiLength(1, 12);
 
+		o = s.taboption('authentication', form.ListValue, 'loid_padding', _('LOID padding'));
+		o.value('leading', _('Before the LOID (right aligned)'));
+		o.value('trailing', _('After the LOID (left aligned)'));
+		o.default = 'leading';
+		o.rmempty = false;
+		o.depends('operator', 'ctc');
+		o.description = _('Which side of the 24-byte LOID field carries the 0x00 fill.');
+
 		o = s.taboption('identity', form.Value, 'vendor_id', _('Vendor ID'));
 		o.rmempty = true;
 		o.validate = asciiLength(4, 4);
+		applyActualValue(o, identity && identity.vendor_id);
 
 		o = s.taboption('identity', form.Value, 'model', _('ONU short model'));
 		o.rmempty = true;
 		o.validate = asciiLength(4, 4);
+		applyActualValue(o, identity && identity.model);
 
 		o = s.taboption('identity', form.Value, 'equipment_id', _('Equipment ID'));
 		o.rmempty = true;
 		o.validate = asciiLength(1, 16);
+		applyActualValue(o, identity && identity.equipment_id);
 
 		o = s.taboption('identity', form.Value, 'hardware_version', _('Hardware version'));
 		o.rmempty = true;
 		o.validate = asciiLength(1, 8);
+		applyActualValue(o, identity && identity.hardware_version);
 
 		o = s.taboption('identity', form.Value, 'software_version', _('Software version'));
 		o.rmempty = true;
 		o.validate = asciiLength(1, 16);
+		applyActualValue(o, identity && identity.software_version);
 
 		o = s.taboption('identity', form.Value, 'firmware_version', _('Firmware version'));
 		o.rmempty = true;
 		o.validate = asciiLength(1, 127);
+		applyActualValue(o, identity && identity.firmware_version);
 
 		o = s.taboption('identity', form.Value, 'chipset_id', _('Chipset ID'));
 		o.rmempty = true;
 		o.validate = validateChipsetId;
+		applyActualValue(o, identity && identity.chipset_id);
 
 		o = s.taboption('identity', form.Value, 'ge_ports', _('Ethernet port count'));
 		o.default = '1';
 		o.datatype = 'range(1,64)';
+		applyActualValue(o, identity && identity.ge_ports,
+			_('The port count is embedded in the 26-byte ONU capabilities attribute.'));
 
 		return m.render().then(L.bind(function(map) {
 			if (!storages.length)
