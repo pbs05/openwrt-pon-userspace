@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::config::{fixed_width, fixed_width_right, OamConfig};
+use super::config::{fixed_width, OamConfig};
+use crate::config::loid_field;
 use crate::wire::{Reader, Writer};
 
 const INFO_TYPE_ORGANIZATION_SPECIFIC: u8 = 0xfe;
@@ -43,6 +44,30 @@ const LEAF_VLAN: u16 = 0x0021;
 const LEGACY_PROFILE_LEAVES: &[u16] = &[
     0x0011, 0x0012, 0x0013, 0x0014, 0x0015, 0x0016, 0x0017, 0x0018, 0x0031, 0x0032, 0x0033,
 ];
+
+/// Exact bytes returned to the OLT for the CTC ONU SN attribute (0xC7/0x0001).
+/// The Get Response and the control status share this function, so the LuCI
+/// page reports the active ONU identity actually put on the wire.
+pub fn onu_sn(config: &OamConfig, source_mac: [u8; 6], _selected_version: Option<u8>) -> Vec<u8> {
+    if let Some(block) = config.identity_block.as_ref() {
+        return block.to_vec();
+    }
+    if !config.huawei_compat {
+        return config.onu_serial(source_mac).to_vec();
+    }
+    // Huawei CTC OLTs expect the 54-byte identity block:
+    // SN(8) MAC(6) pad(2) HW(6) pad(3) SW(13) pad(2) region(14).
+    let mut value = Vec::with_capacity(54);
+    value.extend_from_slice(&config.onu_serial(source_mac));
+    value.extend_from_slice(&source_mac);
+    value.extend_from_slice(&[0, 0]);
+    value.extend_from_slice(&fixed_width(&config.hardware_version, 6));
+    value.extend_from_slice(&[0, 0, 0]);
+    value.extend_from_slice(&fixed_width(&config.software_version, 13));
+    value.extend_from_slice(&[0, 0]);
+    value.extend_from_slice(&fixed_width(&config.region_code, 14));
+    value
+}
 
 const SET_OK: u8 = 0x80;
 const BAD_PARAMETERS: u8 = 0x86;
@@ -328,8 +353,9 @@ impl CtcSession {
                 if auth_type == AUTH_TYPE_LOID_PASSWORD {
                     response.be16(0x0025);
                     response.u8(AUTH_TYPE_LOID_PASSWORD);
-                    // CTC stores the LOID right-aligned in a 24-byte field.
-                    response.bytes(&fixed_width_right(&config.loid, 24));
+                    // CTC stores the LOID in a 24-byte field; the configured
+                    // padding selects the side that carries the 0x00 fill.
+                    response.bytes(&loid_field(&config.loid, 24, config.loid_padding));
                     response.bytes(&fixed_width(&config.loid_password, 12));
                 } else {
                     response.be16(2);
@@ -512,24 +538,7 @@ impl CtcSession {
 
         match leaf {
             LEAF_ONU_SN if object.is_none() => {
-                if let Some(block) = config.identity_block.as_ref() {
-                    return Ok(block.to_vec());
-                }
-                if !config.huawei_compat {
-                    return Ok(config.onu_serial(source_mac).to_vec());
-                }
-                // Huawei CTC OLTs expect the 54-byte identity block:
-                // SN(8) MAC(6) pad(2) HW(6) pad(3) SW(13) pad(2) region(14).
-                let mut value = Vec::with_capacity(54);
-                value.extend_from_slice(&config.onu_serial(source_mac));
-                value.extend_from_slice(&source_mac);
-                value.extend_from_slice(&[0, 0]);
-                value.extend_from_slice(&fixed_width(&config.hardware_version, 6));
-                value.extend_from_slice(&[0, 0, 0]);
-                value.extend_from_slice(&fixed_width(&config.software_version, 13));
-                value.extend_from_slice(&[0, 0]);
-                value.extend_from_slice(&fixed_width(&config.region_code, 14));
-                Ok(value)
+                Ok(onu_sn(config, source_mac, self.selected_version))
             }
             LEAF_FIRMWARE_VERSION if object.is_none() => {
                 if config.huawei_compat {
@@ -717,7 +726,7 @@ fn format_variable_event(
     )
 }
 
-fn hex_bytes(value: &[u8]) -> String {
+pub(crate) fn hex_bytes(value: &[u8]) -> String {
     use std::fmt::Write as _;
 
     let mut output = String::with_capacity(value.len() * 2);
@@ -913,5 +922,18 @@ mod tests {
         assert_eq!(&value[16..22], b"627.A\x00");
         assert_eq!(&value[25..38], b"V3R016C10S135");
         assert_eq!(&value[40..54], b"TEST_REGION_01");
+    }
+
+    #[test]
+    fn onu_sn_matches_the_bytes_sent_for_the_ctc_attribute() {
+        let config = OamConfig::default();
+        let mac = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55];
+
+        let sn = onu_sn(&config, mac, Some(0x21));
+        assert_eq!(sn, config.onu_serial(mac).to_vec());
+        assert_eq!(sn.len(), 8);
+        assert_eq!(hex_bytes(&sn).len(), 16);
+        assert_eq!(onu_sn(&config, mac, Some(0x30)), sn);
+        assert_eq!(onu_sn(&config, mac, None), sn);
     }
 }

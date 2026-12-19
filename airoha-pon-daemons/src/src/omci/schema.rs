@@ -49,6 +49,8 @@ pub const CLASS_FEC_PM_HISTORY_DATA: u16 = 312;
 pub const CLASS_VEIP: u16 = 329;
 pub const CLASS_ENHANCED_SECURITY_CONTROL: u16 = 332;
 pub const CLASS_ETHERNET_FRAME_EXTENDED_PM: u16 = 334;
+pub const CLASS_GEM_PORT_NETWORK_CTP_PM_HISTORY_DATA: u16 = 341;
+pub const CLASS_VENDOR_350: u16 = 350;
 pub const CLASS_VENDOR_351: u16 = 351;
 pub const CLASS_VENDOR_65330: u16 = 0xff32;
 pub const CLASS_VENDOR_65346: u16 = 0xff42;
@@ -255,8 +257,8 @@ const MAC_BRIDGE_SERVICE_ATTRIBUTES: &[AttributeDefinition] = &[
     AttributeDefinition::read_write(6, 2).required(7),
     AttributeDefinition::read_write(7, 2).required(9),
     AttributeDefinition::read_write(8, 1).required(11),
-    AttributeDefinition::read_write(9, 1).required(12),
-    AttributeDefinition::read_write(10, 4).required(13),
+    AttributeDefinition::read_write(9, 1).optional(12),
+    AttributeDefinition::read_write(10, 4).optional(13),
 ];
 
 const MAC_BRIDGE_PORT_ATTRIBUTES: &[AttributeDefinition] = &[
@@ -264,15 +266,15 @@ const MAC_BRIDGE_PORT_ATTRIBUTES: &[AttributeDefinition] = &[
     AttributeDefinition::read_write(2, 1).required(2),
     AttributeDefinition::read_write(3, 1).required(3),
     AttributeDefinition::read_write(4, 2).required(4),
-    AttributeDefinition::read_write(5, 2).required(6),
-    AttributeDefinition::read_write(6, 2).required(8),
-    AttributeDefinition::read_write(7, 1).required(10),
-    AttributeDefinition::read_write(8, 1).required(11),
-    AttributeDefinition::read_write(9, 1).required(12),
+    AttributeDefinition::read_write(5, 2).optional(6),
+    AttributeDefinition::read_write(6, 2).optional(8),
+    AttributeDefinition::read_write(7, 1).optional(10),
+    AttributeDefinition::read_write(8, 1).optional(11),
+    AttributeDefinition::read_write(9, 1).optional(12),
     AttributeDefinition::read_only(10, 6),
     AttributeDefinition::read_write(11, 2).with_default(UNUSED_U16),
     AttributeDefinition::read_write(12, 2).with_default(UNUSED_U16),
-    AttributeDefinition::read_write(13, 1).required(13),
+    AttributeDefinition::read_write(13, 1).optional(13),
 ];
 
 const FILTER_PREASSIGN_ATTRIBUTES: &[AttributeDefinition] = &[
@@ -416,8 +418,8 @@ const GEM_INTERWORKING_ATTRIBUTES: &[AttributeDefinition] = &[
     AttributeDefinition::read_write(4, 2).required(5),
     AttributeDefinition::read_only(5, 1),
     AttributeDefinition::read_only(6, 1),
-    AttributeDefinition::read_write(7, 2).required(7),
-    AttributeDefinition::read_write(8, 1),
+    AttributeDefinition::read_write(7, 2).optional(7),
+    AttributeDefinition::read_write(8, 1).optional(9),
 ];
 
 const GEM_PORT_ATTRIBUTES: &[AttributeDefinition] = &[
@@ -429,8 +431,8 @@ const GEM_PORT_ATTRIBUTES: &[AttributeDefinition] = &[
     AttributeDefinition::read_only(6, 1),
     AttributeDefinition::read_write(7, 2).required(9),
     AttributeDefinition::read_only(8, 1),
-    AttributeDefinition::read_write(9, 2).required(11),
-    AttributeDefinition::read_write(10, 1),
+    AttributeDefinition::read_write(9, 2).optional(11),
+    AttributeDefinition::read_write(10, 1).optional(13),
 ];
 
 const GAL_PROFILE_ATTRIBUTES: &[AttributeDefinition] =
@@ -459,12 +461,12 @@ const TRAFFIC_SCHEDULER_ATTRIBUTES: &[AttributeDefinition] = &[
 const TRAFFIC_DESCRIPTOR_ATTRIBUTES: &[AttributeDefinition] = &[
     AttributeDefinition::read_write(1, 4).required(0),
     AttributeDefinition::read_write(2, 4).required(4),
-    AttributeDefinition::read_write(3, 4).required(8),
-    AttributeDefinition::read_write(4, 4).required(12),
-    AttributeDefinition::read_write(5, 1).required(16),
-    AttributeDefinition::read_write(6, 1).required(17),
-    AttributeDefinition::read_write(7, 1).required(18),
-    AttributeDefinition::read_only(8, 1).required(19),
+    AttributeDefinition::read_write(3, 4).optional(8),
+    AttributeDefinition::read_write(4, 4).optional(12),
+    AttributeDefinition::read_write(5, 1).optional(16),
+    AttributeDefinition::read_write(6, 1).optional(17),
+    AttributeDefinition::read_write(7, 1).optional(18),
+    AttributeDefinition::read_only(8, 1).optional(19),
 ];
 
 const MULTICAST_GEM_ATTRIBUTES: &[AttributeDefinition] = &[
@@ -475,7 +477,7 @@ const MULTICAST_GEM_ATTRIBUTES: &[AttributeDefinition] = &[
     AttributeDefinition::read_only(5, 1),
     AttributeDefinition::read_only(6, 1),
     AttributeDefinition::read_write(7, 2).required(7),
-    AttributeDefinition::read_write(8, 1).required(9),
+    AttributeDefinition::read_write(8, 1).optional(9),
     AttributeDefinition::read_write_table(9, 12),
 ];
 
@@ -494,21 +496,21 @@ const MULTICAST_OPERATIONS_ATTRIBUTES: &[AttributeDefinition] = &[
     AttributeDefinition::read_write_table(7, 24),
     AttributeDefinition::read_write_table(8, 24),
     AttributeDefinition::read_only_table(9, 1),
-    AttributeDefinition::read_write(10, 1).required(10),
-    AttributeDefinition::read_write(11, 4).required(11),
-    AttributeDefinition::read_write(12, 4).required(15),
-    AttributeDefinition::read_write(13, 4).required(19),
+    AttributeDefinition::read_write(10, 1).optional(10),
+    AttributeDefinition::read_write(11, 4).optional(11),
+    AttributeDefinition::read_write(12, 4).optional(15),
+    AttributeDefinition::read_write(13, 4).optional(19),
     AttributeDefinition::read_write(14, 4),
     AttributeDefinition::read_write(15, 1),
-    AttributeDefinition::read_write(16, 3).required(23),
+    AttributeDefinition::read_write(16, 3).optional(23),
 ];
 
 const MULTICAST_SUBSCRIBER_ATTRIBUTES: &[AttributeDefinition] = &[
     AttributeDefinition::read_write(1, 1).required(0),
     AttributeDefinition::read_write(2, 2).required(1),
     AttributeDefinition::read_write(3, 2).required(3),
-    AttributeDefinition::read_write(4, 4).required(5),
-    AttributeDefinition::read_write(5, 1).required(9),
+    AttributeDefinition::read_write(4, 4).optional(5),
+    AttributeDefinition::read_write(5, 1).optional(9),
 ];
 
 const MULTICAST_MONITOR_ATTRIBUTES: &[AttributeDefinition] = &[
@@ -635,6 +637,37 @@ const ETHERNET_FRAME_EXTENDED_PM_ATTRIBUTES: &[AttributeDefinition] = &[
     AttributeDefinition::read_only(14, 4).runtime_only(),
     AttributeDefinition::read_only(15, 4).runtime_only(),
     AttributeDefinition::read_only(16, 4).runtime_only(),
+];
+
+/* ITU-T G.988 §9.2.13 GEM port network CTP PM history data (Class 341). */
+const GEM_PORT_NETWORK_CTP_PM_ATTRIBUTES: &[AttributeDefinition] = &[
+    AttributeDefinition::read_only(1, 1),
+    AttributeDefinition::read_write(2, 2).required(0),
+    AttributeDefinition::read_only(3, 4).runtime_only(),
+    AttributeDefinition::read_only(4, 4).runtime_only(),
+    AttributeDefinition::read_only(5, 8).runtime_only(),
+    AttributeDefinition::read_only(6, 8).runtime_only(),
+    AttributeDefinition::read_only(7, 4).runtime_only(),
+];
+
+/* Huawei OLTs query and configure vendor class 350 (ONT Image Mode) singleton 0 via GET/SET. */
+const VENDOR_350_ATTRIBUTES: &[AttributeDefinition] = &[
+    AttributeDefinition::read_write(1, 1).runtime_only(),
+    AttributeDefinition::read_only(2, 1).runtime_only(),
+    AttributeDefinition::read_write(3, 1).runtime_only(),
+    AttributeDefinition::read_write(4, 1).runtime_only(),
+    AttributeDefinition::read_only(5, 2).runtime_only(),
+    AttributeDefinition::read_write(6, 4).runtime_only(),
+    AttributeDefinition::read_only(7, 1).runtime_only(),
+    AttributeDefinition::read_write(8, 4).runtime_only(),
+    AttributeDefinition::read_write(9, 4).runtime_only(),
+    AttributeDefinition::read_only(10, 2).runtime_only(),
+    AttributeDefinition::read_only(11, 2).runtime_only(),
+    AttributeDefinition::read_only(12, 1).runtime_only(),
+    AttributeDefinition::read_only(13, 2).runtime_only(),
+    AttributeDefinition::read_only(14, 4).runtime_only(),
+    AttributeDefinition::read_write(15, 6).runtime_only(),
+    AttributeDefinition::read_only(16, 1).runtime_only(),
 ];
 
 /* Huawei OLTs create vendor class 351 like a PM ME whose only create field is the threshold data pointer; its counters are not public. */
@@ -955,6 +988,20 @@ pub static MANAGED_ENTITIES: &[ManagedEntityDefinition] = &[
         origin: ManagedEntityOrigin::Olt,
         actions: ACTIONS_PM,
         attributes: ETHERNET_FRAME_EXTENDED_PM_ATTRIBUTES,
+    },
+    ManagedEntityDefinition {
+        class_id: CLASS_GEM_PORT_NETWORK_CTP_PM_HISTORY_DATA,
+        name: "GEM port network CTP PM history data",
+        origin: ManagedEntityOrigin::Olt,
+        actions: ACTIONS_PM,
+        attributes: GEM_PORT_NETWORK_CTP_PM_ATTRIBUTES,
+    },
+    ManagedEntityDefinition {
+        class_id: CLASS_VENDOR_350,
+        name: "Vendor class 350",
+        origin: ManagedEntityOrigin::Onu,
+        actions: ACTIONS_ONU_RW,
+        attributes: VENDOR_350_ATTRIBUTES,
     },
     ManagedEntityDefinition {
         class_id: CLASS_VENDOR_351,

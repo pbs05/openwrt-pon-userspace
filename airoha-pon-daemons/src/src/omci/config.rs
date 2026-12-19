@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-use crate::config::Section;
+use crate::config::{LoidPadding, Section};
 
 #[derive(Clone, Debug)]
 pub struct IdentityConfig {
@@ -15,6 +15,8 @@ pub struct IdentityConfig {
     pub software_version: Vec<u8>,
     pub loid: Vec<u8>,
     pub loid_password: Vec<u8>,
+    /// The OMCI LOID attributes have always been left aligned; keep that default.
+    pub loid_padding: LoidPadding,
     pub operator_id: Vec<u8>,
     pub serial_number: Vec<u8>,
 }
@@ -32,6 +34,7 @@ impl Default for IdentityConfig {
             software_version: b"OpenWrt".to_vec(),
             loid: Vec::new(),
             loid_password: Vec::new(),
+            loid_padding: LoidPadding::Trailing,
             operator_id: b"CTC".to_vec(),
             serial_number: Vec::new(),
         }
@@ -43,6 +46,14 @@ impl IdentityConfig {
         let mut config = Self::default();
         config.omcc_version = match section.option("omcc_version") {
             Some("0x86") => 0x86,
+            Some("0xa0") => 0xa0,
+            Some("0xa1") => 0xa1,
+            Some("0xa2") => 0xa2,
+            Some("0xa3") => 0xa3,
+            Some("0xb0") => 0xb0,
+            Some("0xb1") => 0xb1,
+            Some("0xb2") => 0xb2,
+            Some("0xb3") => 0xb3,
             _ => 0xb0,
         };
         config.alcl_hgu = section.option("alcl_hgu") == Some("1");
@@ -74,6 +85,8 @@ impl IdentityConfig {
                 *destination = value.as_bytes().to_vec();
             }
         }
+        config.loid_padding =
+            LoidPadding::from_option(section.option("loid_padding"), config.loid_padding);
 
         config
     }
@@ -168,6 +181,28 @@ mod tests {
     }
 
     #[test]
+    fn loid_padding_defaults_to_the_historical_alignment() {
+        let config = PonConfig::parse(
+            "config omci 'line0_omci'\n\
+             \toption line 'line0'\n",
+        )
+        .unwrap();
+        let identity =
+            IdentityConfig::from_section(config.linked_section("omci", "line0").unwrap());
+        assert_eq!(identity.loid_padding, crate::config::LoidPadding::Trailing);
+
+        let config = PonConfig::parse(
+            "config omci 'line0_omci'\n\
+             \toption line 'line0'\n\
+             \toption loid_padding 'leading'\n",
+        )
+        .unwrap();
+        let identity =
+            IdentityConfig::from_section(config.linked_section("omci", "line0").unwrap());
+        assert_eq!(identity.loid_padding, crate::config::LoidPadding::Leading);
+    }
+
+    #[test]
     fn compatibility_options_select_the_omcc_profile() {
         let config = PonConfig::parse(
             "config omci 'line0_omci'\n\
@@ -186,5 +221,15 @@ mod tests {
         assert_eq!(IdentityConfig::default().omcc_version, 0xb0);
         assert!(!IdentityConfig::default().disable_enhanced_security);
         assert_eq!(IdentityConfig::default().alloc_id_timeout, 30);
+
+        let config_a2 = PonConfig::parse(
+            "config omci 'line0_omci'\n\
+             \toption line 'line0'\n\
+             \toption omcc_version '0xa2'\n",
+        )
+        .unwrap();
+        let identity_a2 =
+            IdentityConfig::from_section(config_a2.linked_section("omci", "line0").unwrap());
+        assert_eq!(identity_a2.omcc_version, 0xa2);
     }
 }
