@@ -5,6 +5,7 @@ use crate::config::Section;
 #[derive(Clone, Debug)]
 pub struct IdentityConfig {
     pub omcc_version: u8,
+    pub alcl_hgu: bool,
     pub disable_enhanced_security: bool,
     /// Seconds a data path may wait for PLOAM Alloc-IDs before it is reported as failed; 0 never fails.
     pub alloc_id_timeout: u32,
@@ -22,6 +23,7 @@ impl Default for IdentityConfig {
     fn default() -> Self {
         Self {
             omcc_version: 0xb0,
+            alcl_hgu: false,
             disable_enhanced_security: false,
             alloc_id_timeout: 30,
             vendor_id: b"OWRT".to_vec(),
@@ -43,6 +45,7 @@ impl IdentityConfig {
             Some("0x86") => 0x86,
             _ => 0xb0,
         };
+        config.alcl_hgu = section.option("alcl_hgu") == Some("1");
         config.disable_enhanced_security = section.option("disable_enhanced_security") == Some("1");
         if let Some(value) = section
             .option("alloc_id_timeout")

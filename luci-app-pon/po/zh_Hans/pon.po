@@ -944,3 +944,6 @@ msgstr "数据通道等待 PLOAM 分配 Alloc-ID 的秒数，超过后报告失�
 
 msgid "Optical module"
 msgstr "光模块"
+
+msgid "ALCL HGU port layout"
+msgstr "ALCL HGU 端口布局"

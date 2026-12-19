@@ -466,10 +466,18 @@ impl Mib {
             );
         }
 
-        // Airoha VEIP_SLOT and VEIP_INST_ID combine into entity ID 0x0a01.
+        // The ALCL HGU template addresses the integrated circuit pack and virtual UNI directly.
+        if identity.alcl_hgu {
+            mib.insert(
+                CLASS_CIRCUIT_PACK,
+                0xffff,
+                entity_from_definition(CLASS_CIRCUIT_PACK, None)
+                    .expect("Circuit Pack schema is registered"),
+            );
+        }
         mib.insert(
             CLASS_VEIP,
-            VEIP_ENTITY,
+            if identity.alcl_hgu { 0xff01 } else { VEIP_ENTITY },
             ManagedEntity::default()
                 .read_write(1, vec![0])
                 .read_only(2, vec![0])
@@ -489,7 +497,13 @@ impl Mib {
             TCONT_COUNT.to_be_bytes().to_vec();
         ani_g.attributes.get_mut(&3).expect("ANI-G GEM block length").value =
             48u16.to_be_bytes().to_vec();
-        mib.insert(CLASS_ANI_G, 1, ani_g);
+        let ani_id = if identity.alcl_hgu {
+            ani_g.attributes.get_mut(&1).expect("ANI-G SR indication").value[0] = 1;
+            0x8001
+        } else {
+            1
+        };
+        mib.insert(CLASS_ANI_G, ani_id, ani_g);
 
         for entity_id in 1..=ETHERNET_UNI_COUNT {
             mib.insert(
@@ -2135,6 +2149,34 @@ mod tests {
         let entity = &mib.entities[&(CLASS_VENDOR_65330, 0)];
         for index in 1..=4 {
             assert_eq!(entity.attributes[&index].value, vec![1]);
+        }
+    }
+
+    #[test]
+    fn alcl_hgu_provisioning_uses_integrated_port_ids() {
+        let mut mib = Mib::from_identity(&IdentityConfig {
+            alcl_hgu: true,
+            ..IdentityConfig::default()
+        });
+        assert_eq!(mib.entities[&(CLASS_ANI_G, 0x8001)].attributes[&1].value, [1]);
+        for (class_id, entity_id, attribute_mask, length) in [
+            (CLASS_ANI_G, 0x8001, 0x0130, 3),
+            (CLASS_VEIP, 0xff01, 0x8000, 1),
+            (CLASS_CIRCUIT_PACK, 0xffff, 0x0444, 6),
+        ] {
+            let payload = [0; 6];
+            let set = Request {
+                encoding: super::super::protocol::Encoding::Baseline,
+                tci: 1,
+                message_type: 0x48,
+                action: ACTION_SET,
+                class_id,
+                entity_id,
+                attribute_mask,
+                payload: &payload[..length],
+                content: &payload[..length],
+            };
+            assert_eq!(mib.dispatch(&set).result(), Some(RESULT_SUCCESS));
         }
     }
 

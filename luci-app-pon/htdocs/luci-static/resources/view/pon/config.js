@@ -212,6 +212,10 @@ return view.extend({
 		o.rmempty = false;
 		o.description = _('If the ONU cannot register with a Huawei OLT, try OMCC version 0x86.');
 
+		o = s.taboption('compatibility', form.Flag, 'alcl_hgu', _('ALCL HGU port layout'));
+		o.default = '0';
+		o.rmempty = true;
+
 		o = s.taboption('compatibility', form.Flag, 'disable_enhanced_security', _('Disable enhanced security (Class 332)'));
 		o.default = '0';
 		o.rmempty = true;
