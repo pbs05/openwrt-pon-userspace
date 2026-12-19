@@ -43,6 +43,14 @@ impl IdentityConfig {
         let mut config = Self::default();
         config.omcc_version = match section.option("omcc_version") {
             Some("0x86") => 0x86,
+            Some("0xa0") => 0xa0,
+            Some("0xa1") => 0xa1,
+            Some("0xa2") => 0xa2,
+            Some("0xa3") => 0xa3,
+            Some("0xb0") => 0xb0,
+            Some("0xb1") => 0xb1,
+            Some("0xb2") => 0xb2,
+            Some("0xb3") => 0xb3,
             _ => 0xb0,
         };
         config.alcl_hgu = section.option("alcl_hgu") == Some("1");
@@ -186,5 +194,15 @@ mod tests {
         assert_eq!(IdentityConfig::default().omcc_version, 0xb0);
         assert!(!IdentityConfig::default().disable_enhanced_security);
         assert_eq!(IdentityConfig::default().alloc_id_timeout, 30);
+
+        let config_a2 = PonConfig::parse(
+            "config omci 'line0_omci'\n\
+             \toption line 'line0'\n\
+             \toption omcc_version '0xa2'\n",
+        )
+        .unwrap();
+        let identity_a2 =
+            IdentityConfig::from_section(config_a2.linked_section("omci", "line0").unwrap());
+        assert_eq!(identity_a2.omcc_version, 0xa2);
     }
 }
