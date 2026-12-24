@@ -180,29 +180,53 @@ impl<'a> Request<'a> {
 
 impl Response {
     pub fn attribute_value_change(
+        encoding: Encoding,
         tci: u16,
         class_id: u16,
         entity_id: u16,
         attribute_mask: u16,
         values: &[u8],
     ) -> Result<Self, &'static str> {
-        if values.len() > 30 {
-            return Err("AVC values exceed baseline capacity");
+        match encoding {
+            Encoding::Baseline => {
+                if values.len() > 30 {
+                    return Err("AVC values exceed baseline capacity");
+                }
+                let mut bytes = vec![0u8; BASELINE_LEN];
+                bytes[0..2].copy_from_slice(&tci.to_be_bytes());
+                bytes[2] = ACTION_ATTRIBUTE_VALUE_CHANGE;
+                bytes[3] = DEVICE_ID_BASELINE;
+                bytes[4..6].copy_from_slice(&class_id.to_be_bytes());
+                bytes[6..8].copy_from_slice(&entity_id.to_be_bytes());
+                bytes[8..10].copy_from_slice(&attribute_mask.to_be_bytes());
+                bytes[10..10 + values.len()].copy_from_slice(values);
+                /* Autonomous baseline messages use the same 0x0028 trailer as responses. */
+                bytes[42..44].copy_from_slice(&0x0028u16.to_be_bytes());
+                Ok(Self {
+                    bytes,
+                    result: None,
+                })
+            }
+            Encoding::Extended => {
+                let content_len = 2 + values.len();
+                if EXTENDED_HEADER_LEN + content_len > EXTENDED_MAX_PDU_LEN {
+                    return Err("AVC values exceed extended capacity");
+                }
+                let mut bytes = Writer::with_capacity(EXTENDED_HEADER_LEN + content_len);
+                bytes.be16(tci);
+                bytes.u8(ACTION_ATTRIBUTE_VALUE_CHANGE);
+                bytes.u8(DEVICE_ID_EXTENDED);
+                bytes.be16(class_id);
+                bytes.be16(entity_id);
+                bytes.be16(content_len as u16);
+                bytes.be16(attribute_mask);
+                bytes.bytes(values);
+                Ok(Self {
+                    bytes: bytes.into_vec(),
+                    result: None,
+                })
+            }
         }
-        let mut bytes = vec![0u8; BASELINE_LEN];
-        bytes[0..2].copy_from_slice(&tci.to_be_bytes());
-        bytes[2] = ACTION_ATTRIBUTE_VALUE_CHANGE;
-        bytes[3] = DEVICE_ID_BASELINE;
-        bytes[4..6].copy_from_slice(&class_id.to_be_bytes());
-        bytes[6..8].copy_from_slice(&entity_id.to_be_bytes());
-        bytes[8..10].copy_from_slice(&attribute_mask.to_be_bytes());
-        bytes[10..10 + values.len()].copy_from_slice(values);
-        /* Autonomous baseline messages use the same 0x0028 trailer as responses. */
-        bytes[42..44].copy_from_slice(&0x0028u16.to_be_bytes());
-        Ok(Self {
-            bytes,
-            result: None,
-        })
     }
 
     pub fn new(request: &Request<'_>, result: u8) -> Self {

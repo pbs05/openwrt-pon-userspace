@@ -205,13 +205,14 @@ pub fn run_agent(
 
         for change in attribute_value_changes {
             let notification = Response::attribute_value_change(
+                request.encoding,
                 0,
                 change.class_id,
                 change.entity_id,
                 change.attribute_mask,
                 &change.value,
             )
-            .expect("MIB attribute value change fits a baseline OMCI PDU");
+            .expect("MIB attribute value change fits the negotiated OMCI PDU");
             if let Err(error) = socket.send(notification.as_bytes()) {
                 status.record_transport_error(&error.to_string());
                 if line_is_down(&error) {

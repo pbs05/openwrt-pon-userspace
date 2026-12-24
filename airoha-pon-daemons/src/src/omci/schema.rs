@@ -189,6 +189,7 @@ const ACTIONS_PM: u32 = ACTIONS_OLT_RW | action_bit(ACTION_GET_CURRENT_DATA);
 const UNUSED_U16: &[u8] = &[0xff, 0xff];
 const DEFAULT_TPID: &[u8] = &[0x81, 0x00];
 const SECURITY_KEY_LENGTH: &[u8] = &[0, 128];
+const UNDEFINED_MSK_NAME: &[u8] = &[0xff; 16];
 
 const ONU_DATA_ATTRIBUTES: &[AttributeDefinition] = &[AttributeDefinition::read_write(1, 1)];
 
@@ -537,8 +538,8 @@ const ENHANCED_SECURITY_ATTRIBUTES: &[AttributeDefinition] = &[
     AttributeDefinition::read_only_table(6, 16),
     AttributeDefinition::read_write_table(7, 17),
     AttributeDefinition::read_write(8, 1),
-    AttributeDefinition::read_only(9, 1),
-    AttributeDefinition::read_only(10, 16),
+    AttributeDefinition::read_only(9, 1).with_default(&[1]),
+    AttributeDefinition::read_only(10, 16).with_default(UNDEFINED_MSK_NAME),
     AttributeDefinition::read_write_table(11, 18),
     AttributeDefinition::read_only(12, 2).with_default(SECURITY_KEY_LENGTH),
 ];
