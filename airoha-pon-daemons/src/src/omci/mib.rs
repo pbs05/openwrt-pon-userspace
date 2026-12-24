@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::config::{fixed_width, IdentityConfig};
 use super::protocol::{
-    attribute_bit, Request, Response, ACTION_CREATE, ACTION_DELETE, ACTION_GET,
+    attribute_bit, Encoding, Request, Response, ACTION_CREATE, ACTION_DELETE, ACTION_GET,
     ACTION_GET_ALL_ALARMS, ACTION_GET_ALL_ALARMS_NEXT, ACTION_GET_CURRENT_DATA, ACTION_GET_NEXT,
     ACTION_MIB_RESET, ACTION_MIB_UPLOAD, ACTION_MIB_UPLOAD_NEXT, ACTION_SET, ACTION_SET_TABLE,
-    ACTION_SYNCHRONIZE_TIME, RESULT_ATTRIBUTE_FAILED, RESULT_COMMAND_NOT_SUPPORTED,
+    ACTION_SYNCHRONIZE_TIME, ACTION_TEST, RESULT_ATTRIBUTE_FAILED, RESULT_COMMAND_NOT_SUPPORTED,
     RESULT_INSTANCE_EXISTS, RESULT_PARAMETER_ERROR, RESULT_SUCCESS, RESULT_UNKNOWN_INSTANCE,
     RESULT_UNKNOWN_ME,
 };
@@ -55,6 +55,15 @@ pub struct AttributeValueChange {
     pub entity_id: u16,
     pub attribute_mask: u16,
     pub value: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TestResultNotification {
+    pub encoding: Encoding,
+    pub tci: u16,
+    pub class_id: u16,
+    pub entity_id: u16,
+    pub body: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -235,6 +244,7 @@ pub struct Mib {
     onu_serial: [u8; 8],
     pending_master_session_key: Option<[u8; 16]>,
     attribute_value_changes: Vec<AttributeValueChange>,
+    test_results: Vec<TestResultNotification>,
     enhanced_security: bool,
     esc_active_mode: ChallengeRowMode,
     esc_active_crypto: EnhancedCrypto,
@@ -273,6 +283,7 @@ impl Mib {
             onu_serial,
             pending_master_session_key: None,
             attribute_value_changes: Vec::new(),
+            test_results: Vec::new(),
             enhanced_security: !identity.disable_enhanced_security,
             esc_active_mode: ChallengeRowMode::Itu16,
             esc_active_crypto: EnhancedCrypto::AesCmac128,
@@ -505,6 +516,18 @@ impl Mib {
             TCONT_COUNT.to_be_bytes().to_vec();
         ani_g.attributes.get_mut(&3).expect("ANI-G GEM block length").value =
             48u16.to_be_bytes().to_vec();
+        ani_g.attributes.get_mut(&6).expect("ANI-G SF threshold").value = vec![5];
+        ani_g.attributes.get_mut(&7).expect("ANI-G SD threshold").value = vec![9];
+        ani_g.attributes.get_mut(&10).expect("ANI-G RX power").value =
+            (-9000i16).to_be_bytes().to_vec();
+        ani_g.attributes.get_mut(&11).expect("ANI-G lower RX threshold").value = vec![0xff];
+        ani_g.attributes.get_mut(&12).expect("ANI-G upper RX threshold").value = vec![0xff];
+        ani_g.attributes.get_mut(&13).expect("ANI-G ONU response time").value =
+            35000u16.to_be_bytes().to_vec();
+        ani_g.attributes.get_mut(&14).expect("ANI-G TX power").value =
+            1250i16.to_be_bytes().to_vec();
+        ani_g.attributes.get_mut(&15).expect("ANI-G lower TX threshold").value = vec![0x81];
+        ani_g.attributes.get_mut(&16).expect("ANI-G upper TX threshold").value = vec![0x81];
         let ani_id = if identity.alcl_hgu {
             ani_g.attributes.get_mut(&1).expect("ANI-G SR indication").value[0] = 1;
             0x8001
@@ -569,6 +592,7 @@ impl Mib {
             ACTION_MIB_UPLOAD => self.handle_mib_upload(request),
             ACTION_MIB_UPLOAD_NEXT => self.handle_mib_upload_next(request),
             ACTION_MIB_RESET => self.handle_mib_reset(request),
+            ACTION_TEST => self.handle_test(request),
             ACTION_SYNCHRONIZE_TIME => self.handle_synchronize_time(request),
             _ => Response::new(request, RESULT_COMMAND_NOT_SUPPORTED),
         }
@@ -1258,6 +1282,86 @@ impl Mib {
         std::mem::take(&mut self.attribute_value_changes)
     }
 
+    pub fn take_test_results(&mut self) -> Vec<TestResultNotification> {
+        std::mem::take(&mut self.test_results)
+    }
+
+    fn handle_test(&mut self, request: &Request<'_>) -> Response {
+        let test_type = request.payload.first().copied().unwrap_or(0x07);
+        match request.class_id {
+            CLASS_ANI_G => {
+                let entity = self
+                    .entities
+                    .get(&(CLASS_ANI_G, request.entity_id))
+                    .or_else(|| {
+                        self.entities
+                            .iter()
+                            .find_map(|(&(class_id, _), e)| (class_id == CLASS_ANI_G).then_some(e))
+                    });
+                let Some(anig) = entity else {
+                    return self.entity_error(request);
+                };
+                if test_type == 0x07 {
+                    let rx_dbm_002 = anig
+                        .attributes
+                        .get(&10)
+                        .and_then(|attr| be_u16(&attr.value))
+                        .map(|v| v as i16)
+                        .unwrap_or(-9000);
+                    let tx_dbm_002 = anig
+                        .attributes
+                        .get(&14)
+                        .and_then(|attr| be_u16(&attr.value))
+                        .map(|v| v as i16)
+                        .unwrap_or(1250);
+                    /* Convert dBm (0.002 dB) to dBuW (+30 dB = +15000 steps) per ITU-T G.988 §9.2.1. */
+                    let rx_dbu_002 = rx_dbm_002.saturating_add(15000) as u16;
+                    let tx_dbu_002 = tx_dbm_002.saturating_add(15000) as u16;
+                    let vcc_20mv: u16 = 165; // 3.30 V
+                    let bias_2ua: u16 = 7500; // 15.0 mA
+                    let temp_256: u16 = 11520; // 45.0 degC
+
+                    let mut body = Vec::with_capacity(15);
+                    body.push(0x01);
+                    body.extend_from_slice(&vcc_20mv.to_be_bytes());
+                    body.push(0x03);
+                    body.extend_from_slice(&rx_dbu_002.to_be_bytes());
+                    body.push(0x05);
+                    body.extend_from_slice(&tx_dbu_002.to_be_bytes());
+                    body.push(0x09);
+                    body.extend_from_slice(&bias_2ua.to_be_bytes());
+                    body.push(0x0c);
+                    body.extend_from_slice(&temp_256.to_be_bytes());
+
+                    self.test_results.push(TestResultNotification {
+                        encoding: request.encoding,
+                        tci: request.tci,
+                        class_id: request.class_id,
+                        entity_id: request.entity_id,
+                        body,
+                    });
+                }
+                Response::new(request, RESULT_SUCCESS)
+            }
+            CLASS_ONU_G => {
+                if !self.entities.contains_key(&(CLASS_ONU_G, request.entity_id)) {
+                    return self.entity_error(request);
+                }
+                if test_type == 0x07 {
+                    self.test_results.push(TestResultNotification {
+                        encoding: request.encoding,
+                        tci: request.tci,
+                        class_id: request.class_id,
+                        entity_id: request.entity_id,
+                        body: vec![0x55],
+                    });
+                }
+                Response::new(request, RESULT_SUCCESS)
+            }
+            _ => Response::new(request, RESULT_COMMAND_NOT_SUPPORTED),
+        }
+    }
+
     fn handle_set_table(&mut self, request: &Request<'_>) -> Response {
         let class_known = self.known_classes.contains(&request.class_id);
         let Some(entity) = self
@@ -1320,6 +1424,7 @@ impl Mib {
         self.upload_snapshot.clear();
         self.pending_master_session_key = None;
         self.attribute_value_changes.clear();
+        self.test_results.clear();
         self.esc_active_mode = ChallengeRowMode::Itu16;
         self.esc_active_crypto = EnhancedCrypto::AesCmac128;
         Response::new(request, 0)
@@ -1854,6 +1959,7 @@ mod tests {
             onu_serial: [0; 8],
             pending_master_session_key: None,
             attribute_value_changes: Vec::new(),
+            test_results: Vec::new(),
             enhanced_security: true,
             esc_active_mode: ChallengeRowMode::Itu16,
             esc_active_crypto: EnhancedCrypto::AesCmac128,
@@ -2639,4 +2745,60 @@ mod tests {
         assert!(mib.take_pending_master_session_key().is_some());
     }
 
+
+    #[test]
+    fn ani_g_and_onu_g_answer_optical_and_self_test() {
+        for alcl_hgu in [false, true] {
+            let identity = IdentityConfig {
+                alcl_hgu,
+                ..IdentityConfig::default()
+            };
+            let entity_id = if alcl_hgu { 0x8001 } else { 1 };
+            let mut mib = Mib::from_identity(&identity);
+            let test_req = Request {
+                encoding: Encoding::Extended,
+                tci: 0x917c,
+                message_type: 0x52,
+                action: ACTION_TEST,
+                class_id: CLASS_ANI_G,
+                entity_id,
+                attribute_mask: 0,
+                payload: &[0x07],
+                content: &[],
+            };
+            assert_eq!(mib.dispatch(&test_req).result(), Some(RESULT_SUCCESS));
+            let results = mib.take_test_results();
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].tci, 0x917c);
+            assert_eq!(results[0].class_id, CLASS_ANI_G);
+            assert_eq!(results[0].entity_id, entity_id);
+            assert_eq!(
+                results[0].body,
+                vec![
+                    0x01, 0x00, 0xa5, // 3.30 V
+                    0x03, 0x17, 0x70, // -18.0 dBm (+12.0 dBuW)
+                    0x05, 0x3f, 0x7a, // +2.5 dBm (+32.5 dBuW)
+                    0x09, 0x1d, 0x4c, // 15.0 mA
+                    0x0c, 0x2d, 0x00, // 45.0 degC
+                ]
+            );
+        }
+
+        let mut mib = Mib::from_identity(&IdentityConfig::default());
+        let onu_test = Request {
+            encoding: Encoding::Baseline,
+            tci: 0x0042,
+            message_type: 0x52,
+            action: ACTION_TEST,
+            class_id: CLASS_ONU_G,
+            entity_id: 0,
+            attribute_mask: 0,
+            payload: &[0x07],
+            content: &[],
+        };
+        assert_eq!(mib.dispatch(&onu_test).result(), Some(RESULT_SUCCESS));
+        let results = mib.take_test_results();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].body, vec![0x55]);
+    }
 }

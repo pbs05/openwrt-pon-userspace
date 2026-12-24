@@ -23,7 +23,7 @@ use std::path::Path;
 use self::backend::DataPathBackend;
 use self::control::{start_server, StatusHub};
 use self::mib::{Mib, CLASS_CTC_LOID_AUTH};
-use self::protocol::{Request, Response, ACTION_SET};
+use self::protocol::{Request, Response, ACTION_SET, ACTION_TEST};
 use crate::transport::{line_is_down, PacketSocket, PACKET_OUTGOING};
 
 const RECEIVE_BUFFER_LEN: usize = 2048;
@@ -162,11 +162,13 @@ pub fn run_agent(
             );
         }
 
-        let (response, retransmission, attribute_value_changes) = match cache_lookup(
-            &cache,
-            received.bytes,
-        ) {
-            Some(response) => (response, true, Vec::new()),
+        let cached = if request.action == ACTION_TEST {
+            None
+        } else {
+            cache_lookup(&cache, received.bytes)
+        };
+        let (response, retransmission, test_results, attribute_value_changes) = match cached {
+            Some(response) => (response, true, Vec::new(), Vec::new()),
             None => {
                 if let Some(serial) = backend.active_serial_number()? {
                     mib.set_onu_serial(serial);
@@ -183,12 +185,15 @@ pub fn run_agent(
                         ),
                     }
                 }
+                let test_results = mib.take_test_results();
                 let attribute_value_changes = mib.take_attribute_value_changes();
                 let provisioning = mib.provisioning_snapshot();
                 backend.reconcile(&provisioning);
                 status.record_provisioning(provisioning, mib.data_path_graph(), backend.status());
-                cache_insert(&mut cache, received.bytes, &response);
-                (response, false, attribute_value_changes)
+                if request.action != ACTION_TEST {
+                    cache_insert(&mut cache, received.bytes, &response);
+                }
+                (response, false, test_results, attribute_value_changes)
             }
         };
 
@@ -202,6 +207,24 @@ pub fn run_agent(
         }
         let result = response.result();
         status.record_tx(&request, result, retransmission);
+
+        for test_result in test_results {
+            let notification = Response::test_result(
+                test_result.encoding,
+                test_result.tci,
+                test_result.class_id,
+                test_result.entity_id,
+                &test_result.body,
+            )
+            .expect("OMCI TestResult fits the negotiated OMCI PDU");
+            if let Err(error) = socket.send(notification.as_bytes()) {
+                status.record_transport_error(&error.to_string());
+                if line_is_down(&error) {
+                    break;
+                }
+                return Err(error);
+            }
+        }
 
         for change in attribute_value_changes {
             let notification = Response::attribute_value_change(
