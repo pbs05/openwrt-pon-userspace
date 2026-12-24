@@ -6,7 +6,8 @@ use super::config::{fixed_width, IdentityConfig};
 use super::protocol::{
     attribute_bit, Encoding, Request, Response, ACTION_CREATE, ACTION_DELETE, ACTION_GET,
     ACTION_GET_ALL_ALARMS, ACTION_GET_ALL_ALARMS_NEXT, ACTION_GET_CURRENT_DATA, ACTION_GET_NEXT,
-    ACTION_MIB_RESET, ACTION_MIB_UPLOAD, ACTION_MIB_UPLOAD_NEXT, ACTION_SET, ACTION_SET_TABLE,
+    ACTION_MIB_RESET, ACTION_MIB_UPLOAD, ACTION_MIB_UPLOAD_NEXT, ACTION_REBOOT, ACTION_SET,
+    ACTION_SET_TABLE,
     ACTION_SYNCHRONIZE_TIME, ACTION_TEST, RESULT_ATTRIBUTE_FAILED, RESULT_COMMAND_NOT_SUPPORTED,
     RESULT_INSTANCE_EXISTS, RESULT_PARAMETER_ERROR, RESULT_SUCCESS, RESULT_UNKNOWN_INSTANCE,
     RESULT_UNKNOWN_ME,
@@ -248,6 +249,7 @@ pub struct Mib {
     upload_snapshot: Vec<UploadRecord>,
     onu_serial: [u8; 8],
     pending_master_session_key: Option<[u8; 16]>,
+    pending_olt_reboot: bool,
     attribute_value_changes: Vec<AttributeValueChange>,
     test_results: Vec<TestResultNotification>,
     enhanced_security: bool,
@@ -287,6 +289,7 @@ impl Mib {
             upload_snapshot: Vec::new(),
             onu_serial,
             pending_master_session_key: None,
+            pending_olt_reboot: false,
             attribute_value_changes: Vec::new(),
             test_results: Vec::new(),
             enhanced_security: !identity.disable_enhanced_security,
@@ -599,6 +602,7 @@ impl Mib {
             ACTION_MIB_RESET => self.handle_mib_reset(request),
             ACTION_TEST => self.handle_test(request),
             ACTION_SYNCHRONIZE_TIME => self.handle_synchronize_time(request),
+            ACTION_REBOOT => self.handle_reboot(request),
             _ => Response::new(request, RESULT_COMMAND_NOT_SUPPORTED),
         }
     }
@@ -1254,6 +1258,10 @@ impl Mib {
         self.pending_master_session_key.take()
     }
 
+    pub fn take_pending_olt_reboot(&mut self) -> bool {
+        std::mem::take(&mut self.pending_olt_reboot)
+    }
+
     pub fn set_onu_serial(&mut self, serial: [u8; 8]) {
         self.onu_serial = serial;
         /* ONU-G attribute 3 and Class 332 use the same active PLOAM serial number. */
@@ -1428,6 +1436,7 @@ impl Mib {
         self.table_snapshot = None;
         self.upload_snapshot.clear();
         self.pending_master_session_key = None;
+        self.pending_olt_reboot = false;
         self.attribute_value_changes.clear();
         self.test_results.clear();
         self.esc_active_mode = ChallengeRowMode::Itu16;
@@ -1440,6 +1449,14 @@ impl Mib {
             return self.entity_error(request);
         }
         Response::synchronize_time_success(request)
+    }
+
+    fn handle_reboot(&mut self, request: &Request<'_>) -> Response {
+        if request.class_id != CLASS_ONU_G || request.entity_id != 0 {
+            return self.entity_error(request);
+        }
+        self.pending_olt_reboot = true;
+        Response::new(request, RESULT_SUCCESS)
     }
 
     fn increment_mib_sync(&mut self) {
@@ -1963,6 +1980,7 @@ mod tests {
             upload_snapshot: Vec::new(),
             onu_serial: [0; 8],
             pending_master_session_key: None,
+            pending_olt_reboot: false,
             attribute_value_changes: Vec::new(),
             test_results: Vec::new(),
             enhanced_security: true,
@@ -2876,5 +2894,34 @@ mod tests {
             };
             assert_eq!(mib.dispatch(&req).result(), Some(RESULT_SUCCESS));
         }
+    }
+
+    #[test]
+    fn onu_g_reboot_queues_pon_reregister_and_rejects_other_me() {
+        let mut mib = Mib::from_identity(&IdentityConfig::default());
+        let reboot = Request {
+            encoding: super::super::protocol::Encoding::Baseline,
+            tci: 0x1234,
+            message_type: 0x40 | ACTION_REBOOT,
+            action: ACTION_REBOOT,
+            class_id: CLASS_ONU_G,
+            entity_id: 0,
+            attribute_mask: 0,
+            payload: &[],
+            content: &[],
+        };
+        assert_eq!(mib.dispatch(&reboot).result(), Some(RESULT_SUCCESS));
+        assert!(mib.take_pending_olt_reboot());
+        assert!(!mib.take_pending_olt_reboot());
+
+        let wrong_instance = Request {
+            entity_id: 1,
+            ..reboot
+        };
+        assert_eq!(
+            mib.dispatch(&wrong_instance).result(),
+            Some(RESULT_UNKNOWN_INSTANCE)
+        );
+        assert!(!mib.take_pending_olt_reboot());
     }
 }

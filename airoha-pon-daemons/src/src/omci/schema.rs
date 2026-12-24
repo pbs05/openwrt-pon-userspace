@@ -5,7 +5,8 @@
 use super::protocol::{
     ACTION_CREATE, ACTION_DELETE, ACTION_GET, ACTION_GET_ALL_ALARMS, ACTION_GET_ALL_ALARMS_NEXT,
     ACTION_GET_CURRENT_DATA, ACTION_GET_NEXT, ACTION_MIB_RESET, ACTION_MIB_UPLOAD,
-    ACTION_MIB_UPLOAD_NEXT, ACTION_SET, ACTION_SET_TABLE, ACTION_SYNCHRONIZE_TIME, ACTION_TEST,
+    ACTION_MIB_UPLOAD_NEXT, ACTION_REBOOT, ACTION_SET, ACTION_SET_TABLE, ACTION_SYNCHRONIZE_TIME,
+    ACTION_TEST,
 };
 
 pub const CLASS_ONU_DATA: u16 = 2;
@@ -898,7 +899,10 @@ pub static MANAGED_ENTITIES: &[ManagedEntityDefinition] = &[
         class_id: CLASS_ONU_G,
         name: "ONU-G",
         origin: ManagedEntityOrigin::Onu,
-        actions: ACTIONS_ONU_RW | action_bit(ACTION_SYNCHRONIZE_TIME) | action_bit(ACTION_TEST),
+        actions: ACTIONS_ONU_RW
+            | action_bit(ACTION_SYNCHRONIZE_TIME)
+            | action_bit(ACTION_REBOOT)
+            | action_bit(ACTION_TEST),
         attributes: ONU_G_ATTRIBUTES,
     },
     ManagedEntityDefinition {

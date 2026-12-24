@@ -35,6 +35,7 @@ pub const ACTION_MIB_UPLOAD: u8 = 0x0d;
 pub const ACTION_MIB_UPLOAD_NEXT: u8 = 0x0e;
 pub const ACTION_MIB_RESET: u8 = 0x0f;
 pub const ACTION_SYNCHRONIZE_TIME: u8 = 0x18;
+pub const ACTION_REBOOT: u8 = 0x19;
 pub const ACTION_TEST: u8 = 0x12;
 pub const ACTION_GET_NEXT: u8 = 0x1a;
 pub const ACTION_TEST_RESULT: u8 = 0x1b;
