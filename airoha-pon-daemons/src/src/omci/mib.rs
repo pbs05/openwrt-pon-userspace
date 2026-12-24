@@ -21,7 +21,11 @@ use super::security::{self, ChallengeRowMode, EnhancedCrypto};
 #[allow(unused_imports)]
 pub use super::schema::{
     CLASS_ANI_G, CLASS_CARDHOLDER, CLASS_CIRCUIT_PACK, CLASS_CTC_LOID_AUTH,
-    CLASS_CUC_ONU_CAPABILITY, CLASS_ENHANCED_SECURITY_CONTROL, CLASS_ETHERNET_FRAME_EXTENDED_PM,
+    CLASS_CUC_ONU_CAPABILITY, CLASS_ENHANCED_FEC_PM_HISTORY_DATA,
+    CLASS_ENHANCED_SECURITY_CONTROL, CLASS_ETHERNET_FRAME_EXTENDED_PM,
+    CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT, CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT_425,
+    CLASS_ETHERNET_PM_HISTORY_DATA_292, CLASS_GEM_PORT_NETWORK_CTP_PM,
+    CLASS_MAC_BRIDGE_PM_HISTORY_DATA,
     CLASS_ETHERNET_PM_HISTORY_DATA, CLASS_ETHERNET_PM_HISTORY_DATA_2,
     CLASS_ETHERNET_PM_HISTORY_DATA_3, CLASS_EXTENDED_VLAN_TAGGING, CLASS_FEC_PM_HISTORY_DATA,
     CLASS_GAL_ETHERNET_PROFILE, CLASS_GEM_INTERWORKING_TP, CLASS_GEM_PORT_NETWORK_CTP,
@@ -35,6 +39,7 @@ pub use super::schema::{
     CLASS_SOFTWARE_IMAGE, CLASS_TCONT, CLASS_THRESHOLD_DATA_1, CLASS_THRESHOLD_DATA_2,
     CLASS_TRAFFIC_DESCRIPTOR, CLASS_TRAFFIC_SCHEDULER, CLASS_UNI_G, CLASS_VEIP, CLASS_VENDOR_247,
     CLASS_VENDOR_351, CLASS_VENDOR_65330, CLASS_VENDOR_65346, CLASS_VLAN_TAGGING_FILTER,
+    CLASS_XGPON_DOWNSTREAM_MGMT_PM, CLASS_XGPON_TC_PM, CLASS_XGPON_UPSTREAM_MGMT_PM,
 };
 
 const TCONT_COUNT: u16 = 16;
@@ -2800,5 +2805,76 @@ mod tests {
         let results = mib.take_test_results();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].body, vec![0x55]);
+    }
+
+    #[test]
+    fn huawei_short_extended_create_and_g988_pm_mes_succeed() {
+        let mut mib = Mib::from_identity(&IdentityConfig::default());
+
+        /* Extended OMCI Create ME 280 carrying 8-byte CIR+PIR and omitting trailing optional fields. */
+        let td_payload = [0x00, 0x00, 0x00, 0x00, 0x0b, 0xeb, 0xc2, 0x00];
+        let create_td = Request {
+            encoding: Encoding::Extended,
+            tci: 0xb430,
+            message_type: 0x44,
+            action: ACTION_CREATE,
+            class_id: CLASS_TRAFFIC_DESCRIPTOR,
+            entity_id: 1,
+            attribute_mask: 0,
+            payload: &td_payload,
+            content: &td_payload,
+        };
+        assert_eq!(mib.dispatch(&create_td).result(), Some(RESULT_SUCCESS));
+        let entity = &mib.entities[&(CLASS_TRAFFIC_DESCRIPTOR, 1)];
+        assert_eq!(entity.attributes[&1].value, &td_payload[0..4]);
+        assert_eq!(entity.attributes[&2].value, &td_payload[4..8]);
+        assert_eq!(entity.attributes[&3].value, &[0, 0, 0, 0]);
+
+        let thr = [0x00, 0x13];
+        for class_id in [
+            CLASS_MAC_BRIDGE_PM_HISTORY_DATA,
+            CLASS_ETHERNET_PM_HISTORY_DATA_292,
+            CLASS_GEM_PORT_NETWORK_CTP_PM,
+            CLASS_XGPON_TC_PM,
+            CLASS_XGPON_DOWNSTREAM_MGMT_PM,
+            CLASS_XGPON_UPSTREAM_MGMT_PM,
+            CLASS_ENHANCED_FEC_PM_HISTORY_DATA,
+        ] {
+            let req = Request {
+                encoding: Encoding::Extended,
+                tci: 0xb43c,
+                message_type: 0x44,
+                action: ACTION_CREATE,
+                class_id,
+                entity_id: 1,
+                attribute_mask: 0,
+                payload: &thr,
+                content: &thr,
+            };
+            assert_eq!(
+                mib.dispatch(&req).result(),
+                Some(RESULT_SUCCESS),
+                "class {class_id} create must succeed"
+            );
+        }
+
+        let ctrl = [0x00, 0x00, 0x00, 0x0b, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        for class_id in [
+            CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT_425,
+            CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT,
+        ] {
+            let req = Request {
+                encoding: Encoding::Extended,
+                tci: 0xb459,
+                message_type: 0x44,
+                action: ACTION_CREATE,
+                class_id,
+                entity_id: 1,
+                attribute_mask: 0,
+                payload: &ctrl,
+                content: &ctrl,
+            };
+            assert_eq!(mib.dispatch(&req).result(), Some(RESULT_SUCCESS));
+        }
     }
 }

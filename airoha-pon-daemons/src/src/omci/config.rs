@@ -38,13 +38,34 @@ impl Default for IdentityConfig {
     }
 }
 
+fn parse_omcc_version(raw: &str) -> Option<u8> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let parsed = if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u8::from_str_radix(hex, 16).ok()?
+    } else {
+        text.parse::<u8>().ok()?
+    };
+    (parsed != 0).then_some(parsed)
+}
+
 impl IdentityConfig {
     pub fn from_section(section: &Section) -> Self {
         let mut config = Self::default();
-        config.omcc_version = match section.option("omcc_version") {
-            Some("0x86") => 0x86,
-            _ => 0xb0,
-        };
+        if let Some(value) = section
+            .option("omcc_version")
+            .filter(|value| !value.trim().is_empty())
+        {
+            match parse_omcc_version(value) {
+                Some(version) => config.omcc_version = version,
+                None => println!(
+                    "Invalid OMCI omcc_version {value:?}; using 0x{:02x}",
+                    config.omcc_version
+                ),
+            }
+        }
         config.alcl_hgu = section.option("alcl_hgu") == Some("1");
         config.disable_enhanced_security = section.option("disable_enhanced_security") == Some("1");
         if let Some(value) = section
@@ -186,5 +207,29 @@ mod tests {
         assert_eq!(IdentityConfig::default().omcc_version, 0xb0);
         assert!(!IdentityConfig::default().disable_enhanced_security);
         assert_eq!(IdentityConfig::default().alloc_id_timeout, 30);
+    }
+
+    #[test]
+    fn omcc_version_accepts_extended_hex_and_decimal_profiles() {
+        for (raw, expected) in [
+            ("0xb4", 0xb4),
+            ("0xB4", 0xb4),
+            ("180", 0xb4),
+            ("0xa0", 0xa0),
+            ("0xb0", 0xb0),
+            ("", 0xb0),
+            ("invalid", 0xb0),
+            ("0x00", 0xb0),
+        ] {
+            let config = PonConfig::parse(&format!(
+                "config omci 'line0_omci'\n\
+                 \toption line 'line0'\n\
+                 \toption omcc_version '{raw}'\n"
+            ))
+            .unwrap();
+            let identity =
+                IdentityConfig::from_section(config.linked_section("omci", "line0").unwrap());
+            assert_eq!(identity.omcc_version, expected, "raw={raw:?}");
+        }
     }
 }
