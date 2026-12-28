@@ -164,6 +164,17 @@ impl DataPathBackend {
                     return;
                 }
             }
+            if !desired
+                .iter()
+                .any(|path| !path.multicast && path.vlan_id == DATA_PATH_VLAN_ANY)
+            {
+                if let Some(first_unicast) = desired.iter().find(|path| !path.multicast).cloned() {
+                    let mut fallback = first_unicast;
+                    fallback.vlan_id = DATA_PATH_VLAN_ANY;
+                    fallback.pbit_mask = u8::MAX;
+                    desired.push(fallback);
+                }
+            }
         }
         let service_ready = desired.iter().any(|path| !path.multicast);
 
