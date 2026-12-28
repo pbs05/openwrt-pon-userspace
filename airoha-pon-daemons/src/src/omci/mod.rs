@@ -20,6 +20,8 @@ use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
 
+use crate::runtime::parent_interface_name;
+
 use self::backend::DataPathBackend;
 use self::control::{start_server, StatusHub};
 use self::mib::{Mib, CLASS_CTC_LOID_AUTH};
@@ -80,6 +82,11 @@ pub fn run_agent(
         identity.serial_number = serial.to_vec();
     }
     let mut mib = Mib::from_identity(&identity);
+    let pon_name = parent_interface_name(interface).ok();
+    let pon_name = pon_name.as_deref().unwrap_or("pon0");
+    mib.set_frontend_debugfs_path(std::path::PathBuf::from(format!(
+        "/sys/kernel/debug/airoha-xpon-{pon_name}/frontend"
+    )));
     let socket = PacketSocket::open(interface)?;
     let status = StatusHub::new(interface, loid_configured);
     let initial_provisioning = mib.provisioning_snapshot();

@@ -11,6 +11,16 @@ pub fn parent_interface_mac(interface: &str) -> io::Result<[u8; 6]> {
     parse_mac(&read_trimmed(path.join("address"))?)
 }
 
+pub fn parent_interface_name(interface: &str) -> io::Result<String> {
+    let path = parent_interface_path(interface)?;
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| io::Error::other("parent interface name is not valid UTF-8"))?;
+
+    Ok(name.to_owned())
+}
+
 pub fn parent_xpon_attribute(interface: &str, attribute: &str) -> io::Result<Option<PathBuf>> {
     let path = parent_interface_path(interface)?
         .join("xpon")

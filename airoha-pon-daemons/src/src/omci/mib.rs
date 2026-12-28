@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
 
 use super::config::{fixed_width, IdentityConfig};
 use super::protocol::{
@@ -236,6 +238,58 @@ pub struct Mib {
     pending_master_session_key: Option<[u8; 16]>,
     attribute_value_changes: Vec<AttributeValueChange>,
     enhanced_security: bool,
+    frontend_debugfs_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct OpticalTelemetry {
+    rx_dbm_002: Option<i16>,
+    tx_dbm_002: Option<i16>,
+    #[allow(dead_code)]
+    vcc_20mv: Option<u16>,
+    #[allow(dead_code)]
+    bias_2ua: Option<u16>,
+    #[allow(dead_code)]
+    temp_256: Option<u16>,
+}
+
+fn sff8472_power_to_dbm_002(raw_01uw: u16) -> Option<i16> {
+    if raw_01uw == 0 {
+        return None;
+    }
+    /* SFF-8472 power is in 0.1 uW -> dBm = 10*log10(raw * 1e-4) = 10*log10(raw) - 40.
+     * ITU-T G.988 ANI-G represents optical power in signed 0.002 dB steps (500 steps/dB). */
+    let dbm = 10.0 * (raw_01uw as f64).log10() - 40.0;
+    let steps = (dbm * 500.0).round();
+    Some(steps.clamp(i16::MIN as f64, i16::MAX as f64) as i16)
+}
+
+fn parse_frontend_telemetry(text: &str) -> OpticalTelemetry {
+    let mut telemetry = OpticalTelemetry::default();
+    for line in text.lines() {
+        let Some((key, val)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let val = val.trim();
+        let parsed = if let Some(hex) = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")) {
+            u16::from_str_radix(hex, 16).ok()
+        } else {
+            val.parse::<u16>().ok()
+        };
+        let Some(raw) = parsed else {
+            continue;
+        };
+        match key {
+            "temperature_8472" => telemetry.temp_256 = Some(raw),
+            "voltage_8472" => telemetry.vcc_20mv = Some(raw.saturating_add(100) / 200),
+            "tx_bias_8472" => telemetry.bias_2ua = Some(raw),
+            "tx_power_8472" => telemetry.tx_dbm_002 = sff8472_power_to_dbm_002(raw),
+            "rx_power_8472" => telemetry.rx_dbm_002 = sff8472_power_to_dbm_002(raw),
+            _ => {}
+        }
+    }
+    telemetry
 }
 
 #[derive(Clone, Debug)]
@@ -255,6 +309,43 @@ struct UploadRecord {
 }
 
 impl Mib {
+    pub fn set_frontend_debugfs_path(&mut self, path: PathBuf) {
+        self.frontend_debugfs_path = Some(path);
+    }
+
+    fn read_frontend_telemetry(&self) -> OpticalTelemetry {
+        let Some(path) = self.frontend_debugfs_path.as_ref() else {
+            return OpticalTelemetry::default();
+        };
+        let Ok(text) = fs::read_to_string(path) else {
+            return OpticalTelemetry::default();
+        };
+        parse_frontend_telemetry(&text)
+    }
+
+    fn refresh_ani_g_optical_attrs(&mut self) -> OpticalTelemetry {
+        let telemetry = self.read_frontend_telemetry();
+        if telemetry.rx_dbm_002.is_none() && telemetry.tx_dbm_002.is_none() {
+            return telemetry;
+        }
+        for (&(class_id, _), entity) in &mut self.entities {
+            if class_id != CLASS_ANI_G {
+                continue;
+            }
+            if let Some(rx_dbm_002) = telemetry.rx_dbm_002 {
+                if let Some(attr) = entity.attributes.get_mut(&10) {
+                    attr.value = rx_dbm_002.to_be_bytes().to_vec();
+                }
+            }
+            if let Some(tx_dbm_002) = telemetry.tx_dbm_002 {
+                if let Some(attr) = entity.attributes.get_mut(&14) {
+                    attr.value = tx_dbm_002.to_be_bytes().to_vec();
+                }
+            }
+        }
+        telemetry
+    }
+
     pub fn from_identity(identity: &IdentityConfig) -> Self {
         let onu_serial: [u8; 8] = identity
             .onu_g_serial()
@@ -272,6 +363,7 @@ impl Mib {
             pending_master_session_key: None,
             attribute_value_changes: Vec::new(),
             enhanced_security: !identity.disable_enhanced_security,
+            frontend_debugfs_path: None,
         };
 
         let onu_data = ManagedEntity::default().read_write(1, vec![0]);
@@ -739,6 +831,9 @@ impl Mib {
     }
 
     fn handle_get(&mut self, request: &Request<'_>) -> Response {
+        if request.class_id == CLASS_ANI_G {
+            let _ = self.refresh_ani_g_optical_attrs();
+        }
         let Some(entity) = self.entities.get(&(request.class_id, request.entity_id)) else {
             return self.entity_error(request);
         };
@@ -1674,6 +1769,7 @@ mod tests {
             pending_master_session_key: None,
             attribute_value_changes: Vec::new(),
             enhanced_security: true,
+            frontend_debugfs_path: None,
         }
     }
 
@@ -2219,5 +2315,23 @@ mod tests {
             assert_eq!(entity.attributes[&3].value, vec![onu_type]);
             assert_eq!(entity.attributes[&4].value, vec![2]);
         }
+    }
+
+    #[test]
+    fn parse_frontend_telemetry_decodes_sff8472_values() {
+        /* 29.44 degC (0x1d71), 3.30 V (33000 = 0x80e8), 13.99 mA (6995 = 0x1b53),
+         * +2.50 dBm TX (~17783 * 0.1 uW = 0x4577), -19.63 dBm RX (109 * 0.1 uW = 0x006d). */
+        let sample = "\
+temperature_8472: 0x1d71\n\
+voltage_8472: 0x80e8\n\
+tx_bias_8472: 0x1b53\n\
+tx_power_8472: 0x4577\n\
+rx_power_8472: 0x006d\n";
+        let telemetry = parse_frontend_telemetry(sample);
+        assert_eq!(telemetry.temp_256, Some(0x1d71));
+        assert_eq!(telemetry.vcc_20mv, Some(165));
+        assert_eq!(telemetry.bias_2ua, Some(0x1b53));
+        assert_eq!(telemetry.tx_dbm_002, Some(1250));
+        assert_eq!(telemetry.rx_dbm_002, Some(-9813));
     }
 }
