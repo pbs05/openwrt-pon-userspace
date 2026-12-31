@@ -35,7 +35,10 @@ pub const ACTION_MIB_UPLOAD: u8 = 0x0d;
 pub const ACTION_MIB_UPLOAD_NEXT: u8 = 0x0e;
 pub const ACTION_MIB_RESET: u8 = 0x0f;
 pub const ACTION_SYNCHRONIZE_TIME: u8 = 0x18;
+pub const ACTION_REBOOT: u8 = 0x19;
+pub const ACTION_TEST: u8 = 0x12;
 pub const ACTION_GET_NEXT: u8 = 0x1a;
+pub const ACTION_TEST_RESULT: u8 = 0x1b;
 pub const ACTION_GET_CURRENT_DATA: u8 = 0x1c;
 pub const ACTION_SET_TABLE: u8 = 0x1d;
 pub const ACTION_ATTRIBUTE_VALUE_CHANGE: u8 = 0x11;
@@ -180,29 +183,98 @@ impl<'a> Request<'a> {
 
 impl Response {
     pub fn attribute_value_change(
+        encoding: Encoding,
         tci: u16,
         class_id: u16,
         entity_id: u16,
         attribute_mask: u16,
         values: &[u8],
     ) -> Result<Self, &'static str> {
-        if values.len() > 30 {
-            return Err("AVC values exceed baseline capacity");
+        match encoding {
+            Encoding::Baseline => {
+                if values.len() > 30 {
+                    return Err("AVC values exceed baseline capacity");
+                }
+                let mut bytes = vec![0u8; BASELINE_LEN];
+                bytes[0..2].copy_from_slice(&tci.to_be_bytes());
+                bytes[2] = ACTION_ATTRIBUTE_VALUE_CHANGE;
+                bytes[3] = DEVICE_ID_BASELINE;
+                bytes[4..6].copy_from_slice(&class_id.to_be_bytes());
+                bytes[6..8].copy_from_slice(&entity_id.to_be_bytes());
+                bytes[8..10].copy_from_slice(&attribute_mask.to_be_bytes());
+                bytes[10..10 + values.len()].copy_from_slice(values);
+                /* Autonomous baseline messages use the same 0x0028 trailer as responses. */
+                bytes[42..44].copy_from_slice(&0x0028u16.to_be_bytes());
+                Ok(Self {
+                    bytes,
+                    result: None,
+                })
+            }
+            Encoding::Extended => {
+                let content_len = 2 + values.len();
+                if EXTENDED_HEADER_LEN + content_len > EXTENDED_MAX_PDU_LEN {
+                    return Err("AVC values exceed extended capacity");
+                }
+                let mut bytes = Writer::with_capacity(EXTENDED_HEADER_LEN + content_len);
+                bytes.be16(tci);
+                bytes.u8(ACTION_ATTRIBUTE_VALUE_CHANGE);
+                bytes.u8(DEVICE_ID_EXTENDED);
+                bytes.be16(class_id);
+                bytes.be16(entity_id);
+                bytes.be16(content_len as u16);
+                bytes.be16(attribute_mask);
+                bytes.bytes(values);
+                Ok(Self {
+                    bytes: bytes.into_vec(),
+                    result: None,
+                })
+            }
         }
-        let mut bytes = vec![0u8; BASELINE_LEN];
-        bytes[0..2].copy_from_slice(&tci.to_be_bytes());
-        bytes[2] = ACTION_ATTRIBUTE_VALUE_CHANGE;
-        bytes[3] = DEVICE_ID_BASELINE;
-        bytes[4..6].copy_from_slice(&class_id.to_be_bytes());
-        bytes[6..8].copy_from_slice(&entity_id.to_be_bytes());
-        bytes[8..10].copy_from_slice(&attribute_mask.to_be_bytes());
-        bytes[10..10 + values.len()].copy_from_slice(values);
-        /* Autonomous baseline messages use the same 0x0028 trailer as responses. */
-        bytes[42..44].copy_from_slice(&0x0028u16.to_be_bytes());
-        Ok(Self {
-            bytes,
-            result: None,
-        })
+    }
+
+    pub fn test_result(
+        encoding: Encoding,
+        tci: u16,
+        class_id: u16,
+        entity_id: u16,
+        body: &[u8],
+    ) -> Result<Self, &'static str> {
+        match encoding {
+            Encoding::Baseline => {
+                if body.len() > 32 {
+                    return Err("TestResult body exceeds baseline capacity");
+                }
+                let mut bytes = vec![0u8; BASELINE_LEN];
+                bytes[0..2].copy_from_slice(&tci.to_be_bytes());
+                bytes[2] = ACTION_TEST_RESULT;
+                bytes[3] = DEVICE_ID_BASELINE;
+                bytes[4..6].copy_from_slice(&class_id.to_be_bytes());
+                bytes[6..8].copy_from_slice(&entity_id.to_be_bytes());
+                bytes[8..8 + body.len()].copy_from_slice(body);
+                bytes[42..44].copy_from_slice(&0x0028u16.to_be_bytes());
+                Ok(Self {
+                    bytes,
+                    result: None,
+                })
+            }
+            Encoding::Extended => {
+                if EXTENDED_HEADER_LEN + body.len() > EXTENDED_MAX_PDU_LEN {
+                    return Err("TestResult body exceeds extended capacity");
+                }
+                let mut bytes = Writer::with_capacity(EXTENDED_HEADER_LEN + body.len());
+                bytes.be16(tci);
+                bytes.u8(ACTION_TEST_RESULT);
+                bytes.u8(DEVICE_ID_EXTENDED);
+                bytes.be16(class_id);
+                bytes.be16(entity_id);
+                bytes.be16(body.len() as u16);
+                bytes.bytes(body);
+                Ok(Self {
+                    bytes: bytes.into_vec(),
+                    result: None,
+                })
+            }
+        }
     }
 
     pub fn new(request: &Request<'_>, result: u8) -> Self {
@@ -467,6 +539,41 @@ mod tests {
         assert_eq!(
             &bytes[10..],
             &[RESULT_SUCCESS, 0x80, 0x00, 0, 0, 0, 0, 0xaa, 0xbb]
+        );
+    }
+
+    #[test]
+    fn extended_test_request_response_and_notifications_encode_wire_format() {
+        /* Live Huawei OLT frame: Extended Test ANI-G(263):0x8001 payload=0x07 */
+        let frame = [
+            0x91, 0x7c, 0x52, 0x0b, 0x01, 0x07, 0x80, 0x01, 0x00, 0x01, 0x07,
+        ];
+        let request = Request::parse(&frame).unwrap();
+        assert_eq!(request.encoding, Encoding::Extended);
+        assert_eq!(request.tci, 0x917c);
+        assert_eq!(request.action, ACTION_TEST);
+        assert_eq!(request.class_id, 263);
+        assert_eq!(request.entity_id, 0x8001);
+        assert_eq!(request.payload, &[0x07]);
+
+        let resp = Response::new(&request, RESULT_SUCCESS);
+        assert_eq!(
+            resp.as_bytes(),
+            &[0x91, 0x7c, 0x32, 0x0b, 0x01, 0x07, 0x80, 0x01, 0x00, 0x01, 0x00]
+        );
+
+        let tr = Response::test_result(Encoding::Extended, 0x917c, 263, 0x8001, &[0x01, 0x00, 0xa5])
+            .unwrap();
+        assert_eq!(
+            tr.as_bytes(),
+            &[0x91, 0x7c, 0x1b, 0x0b, 0x01, 0x07, 0x80, 0x01, 0x00, 0x03, 0x01, 0x00, 0xa5]
+        );
+
+        let avc = Response::attribute_value_change(Encoding::Extended, 0, 332, 0, 0x0080, &[2])
+            .unwrap();
+        assert_eq!(
+            avc.as_bytes(),
+            &[0x00, 0x00, 0x11, 0x0b, 0x01, 0x4c, 0x00, 0x00, 0x00, 0x03, 0x00, 0x80, 0x02]
         );
     }
 }
