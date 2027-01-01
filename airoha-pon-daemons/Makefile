@@ -9,18 +9,18 @@ PKG_URL:=https://github.com/pbs05/openwrt-pon-userspace/tree/main/airoha-pon-dae
 
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE
-PKG_BUILD_DEPENDS:=rust/host
+PKG_BUILD_DEPENDS:=$(RUST_PKG_BUILD_DEPENDS)
 PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
-include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk
+include $(INCLUDE_DIR)/rust-package.mk
 
 define Package/airoha-pond
   SECTION:=net
   CATEGORY:=Network
   SUBMENU:=PON
   TITLE:=Airoha OMCI and OAM agent
-  DEPENDS:=$(RUST_ARCH_DEPENDS) +kmod-airoha-xpon +ip-full
+  DEPENDS:=$(RUST_PKG_DEPENDS) +kmod-airoha-xpon +ip-full
 endef
 
 define Package/airoha-pond/description
@@ -42,5 +42,6 @@ define Package/airoha-pond/install
 	$(INSTALL_BIN) ./files/airoha-pond.init $(1)/etc/init.d/airoha-pond
 endef
 
+PKG_SKIP_DOWNLOAD:=y
 $(eval $(call RustBinPackage,airoha-pond))
 $(eval $(call BuildPackage,airoha-pond))
