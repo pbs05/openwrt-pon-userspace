@@ -6,6 +6,10 @@
 'require uci';
 
 
+function isEponMode(mode) {
+	return (mode || '').indexOf('epon-') === 0;
+}
+
 function modeLabel(mode) {
 	switch (mode) {
 	case 'gpon': return _('GPON');
@@ -19,12 +23,16 @@ function modeLabel(mode) {
 	}
 }
 
-function lineModeLabel(item) {
+function shownMode(item) {
 	var line = item.line || {};
 	var configured = line.configured_mode || item.section.mode || '';
 	var active = line.active_mode === 'none' ? '' : line.active_mode;
 
-	return modeLabel(active || configured);
+	return active || configured;
+}
+
+function lineModeLabel(item) {
+	return modeLabel(shownMode(item));
 }
 
 function displayLifecycle(value) {
@@ -47,6 +55,19 @@ function displayOnuState(value) {
 	case 'O4': return _('O4 — Ranging');
 	case 'O5': return _('O5 — Operation');
 	case 'O7': return _('O7 — Emergency stop');
+	case 'not-applicable': return _('Not applicable');
+	default: return value || _('Unknown');
+	}
+}
+
+function displayMpcpState(value) {
+	switch (value) {
+	case 'wait': return _('Waiting for discovery');
+	case 'registering': return _('Waiting for Discovery Gate');
+	case 'register-request': return _('Register Request sent');
+	case 'register-pending': return _('Register received; ACK pending');
+	case 'registered': return _('Registered');
+	case 'denied': return _('Registration denied');
 	default: return value || _('Unknown');
 	}
 }
@@ -120,7 +141,13 @@ return baseclass.extend({
 
 			addRow(_('Line mode'), lineModeLabel(item));
 			addRow(_('Line state'), displayLifecycle(item.line.lifecycle));
-			addRow(_('ONU state'), displayOnuState(item.registration.onu_state));
+			// EPON has no GPON O-codes; its registration node reports
+			// onu_state "not-applicable" and publishes the 802.3ah MPCP state
+			// instead. Show that state here, as the detailed PON page does.
+			if (isEponMode(shownMode(item)))
+				addRow(_('MPCP state'), displayMpcpState(item.registration.mpcp_state));
+			else
+				addRow(_('ONU state'), displayOnuState(item.registration.onu_state));
 			addRow(_('Receive optical power'), displayMetric(frontend, 'rx_power_dbm', 'dBm'));
 			addRow(_('Transmit optical power'), displayMetric(frontend, 'tx_power_dbm', 'dBm'));
 			addRow(_('Optical frontend temperature'), displayMetric(frontend, 'temperature_celsius', '°C'));
